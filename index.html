@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="FieldFind">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>FieldFind 圃場発見位置記録</title>
+<style>
+  :root{--bg:#f4f3ee;--fg:#222;--acc:#8a4b14;--mut:#777;--line:#ddd;--warn:#b8860b;--bad:#b33;--ok:#2e6b3a}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,"Hiragino Sans",sans-serif;background:var(--bg);color:var(--fg);
+       padding:calc(env(safe-area-inset-top) + 12px) 14px calc(env(safe-area-inset-bottom) + 20px)}
+  h1{font-size:18px;margin:0 0 12px}
+  h1 small{font-weight:normal;color:var(--mut);font-size:12px;margin-left:6px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+  label{font-size:13px;color:var(--mut);display:block;margin-bottom:4px}
+  input[type=text]{width:100%;font-size:22px;padding:10px;border:1px solid #bbb;border-radius:8px}
+  textarea{width:100%;font-size:16px;padding:10px;border:1px solid #bbb;border-radius:8px;resize:vertical;min-height:6.5em;font-family:inherit}
+  .cnt{font-size:12px;color:var(--mut);text-align:right}
+  .cnt.over{color:var(--bad)}
+  .row{display:flex;gap:8px;align-items:center}
+  .row>*{flex:1}
+  button{font-size:17px;padding:12px;border-radius:10px;border:1px solid var(--acc);background:#fff;color:var(--acc)}
+  button.main{background:var(--acc);color:#fff;font-size:22px;padding:22px;width:100%;font-weight:bold}
+  button:disabled{opacity:.5}
+  #status{font-size:15px;margin-top:10px;min-height:1.4em;line-height:1.5;white-space:pre-line}
+  .ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+  .res{display:grid;grid-template-columns:6.5em 1fr;gap:4px 8px;font-size:15px;margin-top:10px}
+  .res dt{color:var(--mut)} .res dd{margin:0;font-weight:bold}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{border-bottom:1px solid var(--line);padding:6px 4px;text-align:left;vertical-align:top}
+  td.del{color:var(--bad);text-align:center;width:2em}
+  tr.rec td.main{cursor:pointer}
+  .small{font-size:12px;color:var(--mut)}
+  .sub{font-size:11px;color:var(--mut)}
+  .memo{font-size:12px;color:#444;margin-top:2px;white-space:pre-wrap;word-break:break-all}
+  a{color:var(--acc)}
+  #edit{display:none;border-color:var(--acc)}
+</style>
+</head>
+<body>
+<h1>FieldFind<small>圃場発見位置記録（十勝・オホーツク）</small></h1>
+
+<div class="card">
+  <label for="no">番号（取得後に末尾の数字を自動で+1）</label>
+  <input type="text" id="no" value="1" inputmode="text" autocomplete="off">
+  <div style="height:8px"></div>
+  <label for="memo">特記事項（200字まで・取得後に一覧から追記／修正できます）</label>
+  <textarea id="memo" maxlength="200" placeholder="例：病害の発生状況、雑草の種類、湿害の範囲 など"></textarea>
+  <div class="cnt" id="memoCnt">0 / 200</div>
+  <div style="height:8px"></div>
+  <button class="main" id="btnGet">位置を取得して記録</button>
+  <div id="status" class="small">待機中</div>
+  <dl class="res" id="last" style="display:none"></dl>
+</div>
+
+<div class="card" id="edit">
+  <label id="editLabel">特記事項の編集</label>
+  <textarea id="editMemo" maxlength="200"></textarea>
+  <div class="cnt" id="editCnt">0 / 200</div>
+  <div class="row" style="margin-top:8px">
+    <button id="btnEditSave">保存</button>
+    <button id="btnEditCancel">取消</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="row">
+    <button id="btnCsv">CSV保存</button>
+    <button id="btnClear">全削除</button>
+  </div>
+  <p class="small">記録は端末内に自動保存されます（ページを閉じても残ります）。CSV保存後に「全削除」してください。一覧の行をタップすると特記事項を編集できます。</p>
+</div>
+
+<div class="card">
+  <div class="small" id="count">0件</div>
+  <table>
+    <thead><tr><th>番号</th><th>市町村・集落</th><th>精度m</th><th></th></tr></thead>
+    <tbody id="list"></tbody>
+  </table>
+</div>
+
+<p class="small" id="dataInfo">集落データ：読込中…</p>
+<p class="sub">集落境界：農林水産省 農業集落境界データ（十勝・オホーツク管内、境界を共有したまま5mで簡略化）。境界から数m以内は判定が前後する場合があります。3次メッシュ：JIS X 0410。FieldFind v1</p>
+
+<script>
+const KEY = 'fieldFindRecords_v1';           // Soil_GPS（soilGpsRecords_v1）とは別に保存
+const MEMO_MAX = 200;
+const REGIONS = [{file:'rcom_tokachi.json', name:'十勝'}, {file:'rcom_okhotsk.json', name:'オホーツク'}];
+const $ = id => document.getElementById(id);
+let recs = load();
+let editIdx = null;
+
+/* ---------- 集落判定 ---------- */
+let RCOM = null;   // [{k,c,s,g,m,kc,n,b,rings}]
+async function loadRcom(){
+  const ok=[], ng=[];
+  const all=[];
+  await Promise.all(REGIONS.map(async R=>{
+    try{
+      const res = await fetch(R.file);
+      if(!res.ok) throw new Error(res.status);
+      const raw = await res.json();
+      raw.f.forEach(o=>all.push({k:o.k, c:o.c, s:raw.s, g:o.g, m:o.m, kc:o.kc, n:o.n, b:o.b, rings:o.r.map(decodeRing)}));
+      ok.push(`${R.name}${raw.f.length}`);
+    }catch(e){ ng.push(R.name); }
+  }));
+  if(!all.length){
+    $('dataInfo').textContent = '集落データを読み込めません（位置の記録は可能。通信できる場所で開き直すと後から判定されます）';
+    $('dataInfo').className = 'small bad'; return;
+  }
+  RCOM = all;
+  $('dataInfo').textContent = `集落データ：読込済（${ok.join('・')}集落）` + (ng.length? `　※${ng.join('・')}は読込失敗`:'');
+  if(ng.length) $('dataInfo').className='small warn';
+  let changed=false;                       // 未判定の過去記録を補完
+  recs.forEach(r=>{ if(r.rcom===undefined){ Object.assign(r, lookupFields(r.lat,r.lon)); changed=true; }});
+  if(changed){ save(); render(); }
+}
+function decodeRing(d){               // 1e-5度・差分符号化を復元
+  const n = d.length, a = new Float64Array(n); let x=0, y=0;
+  for(let i=0;i<n;i+=2){ x+=d[i]; y+=d[i+1]; a[i]=x/1e5; a[i+1]=y/1e5; }
+  return a;
+}
+function inRings(rings, x, y){        // 偶奇規則（穴・飛び地を含めて判定）
+  let inside=false;
+  for(const a of rings){
+    const n=a.length;
+    for(let i=0, j=n-2; i<n; j=i, i+=2){
+      const xi=a[i], yi=a[i+1], xj=a[j], yj=a[j+1];
+      if(((yi>y)!==(yj>y)) && (x < (xj-xi)*(y-yi)/(yj-yi)+xi)) inside=!inside;
+    }
+  }
+  return inside;
+}
+function lookup(lat, lon){
+  if(!RCOM) return null;
+  for(const m of RCOM){
+    const b=m.b;
+    if(lon<b[0]||lon>b[2]||lat<b[1]||lat>b[3]) continue;
+    if(inRings(m.rings, lon, lat)) return m;
+  }
+  return null;
+}
+// 3次メッシュコード（JIS X 0410 基準地域メッシュ 約1km、8桁）。ミリ秒角の整数演算で境界の丸め誤差を避ける
+function mesh3(lat, lon){
+  const la=Math.round(lat*3600*1000), lo=Math.round((lon-100)*3600*1000);
+  const p=Math.floor(la/2400000), q=Math.floor((la%2400000)/300000), v=Math.floor((la%300000)/30000);
+  const u=Math.floor(lo/3600000), w=Math.floor((lo%3600000)/450000), x=Math.floor((lo%450000)/45000);
+  return `${String(p).padStart(2,'0')}${String(u).padStart(2,'0')}${q}${w}${v}${x}`;
+}
+function lookupFields(lat, lon){
+  if(!RCOM) return {};                 // 未読込：後で補完
+  const m = lookup(lat, lon);
+  if(!m) return {shinko:'', gun:'', muni:'（範囲外）', jcode:'', kyu:'', rcom:'', rkey:''};
+  return {shinko:m.s, gun:m.g, muni:m.m, jcode:m.c, kyu:m.kc, rcom:m.n || '（集落名なし）', rkey:m.k};
+}
+
+/* ---------- 記録 ---------- */
+function load(){ try{ return JSON.parse(localStorage.getItem(KEY)) || []; }catch(e){ return []; } }
+function save(){ try{ localStorage.setItem(KEY, JSON.stringify(recs)); }catch(e){ setStatus('端末保存に失敗（CSVを早めに保存してください）','bad'); } }
+function setStatus(t, cls){ const s=$('status'); s.textContent=t; s.className=cls||'small'; }
+function esc(s){ return String(s??'').replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function place(r){ return r.rcom===undefined ? '未判定' : (r.rcom ? `${r.muni} ${r.rcom}` : r.muni); }
+
+function render(){
+  $('count').textContent = recs.length + '件';
+  $('list').innerHTML = recs.map((r,idx)=>({r,idx})).reverse().map(({r,idx})=>
+    `<tr class="rec"><td>${esc(r.no)}</td>`+
+    `<td class="main" data-e="${idx}">${esc(place(r))}`+
+    `<div class="sub">${esc(r.shinko||'')}${r.kyu&&r.kyu!==r.muni?'　旧'+esc(r.kyu):''}　M${r.mesh||mesh3(r.lat,r.lon)}<br>`+
+    `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}　${esc(r.time)}　<a href="https://maps.apple.com/?ll=${r.lat},${r.lon}&q=${encodeURIComponent(r.no)}" target="_blank">地図</a></div>`+
+    (r.memo? `<div class="memo">${esc(r.memo)}</div>`:'<div class="sub">（特記事項なし：タップで追記）</div>')+
+    `</td><td>${Math.round(r.acc)}</td><td class="del" data-i="${idx}">✕</td></tr>`
+  ).join('');
+}
+
+$('list').addEventListener('click', e=>{
+  if(e.target.tagName==='A') return;
+  const d = e.target.closest('[data-i]');
+  if(d){
+    const i=+d.dataset.i, r=recs[i];
+    if(confirmBox(`番号 ${r.no} を削除しますか？`)){ recs.splice(i,1); save(); closeEdit(); render(); }
+    return;
+  }
+  const t = e.target.closest('[data-e]');
+  if(t) openEdit(+t.dataset.e);
+});
+function confirmBox(msg){ try{ return window.confirm(msg); }catch(e){ return true; } }
+
+/* ---------- 特記事項 ---------- */
+function bindCounter(ta, cnt){
+  const f=()=>{ const n=[...ta.value].length; cnt.textContent=`${n} / ${MEMO_MAX}`; cnt.className='cnt'+(n>=MEMO_MAX?' over':''); };
+  ta.addEventListener('input', f); f(); return f;
+}
+const updMemoCnt = bindCounter($('memo'), $('memoCnt'));
+const updEditCnt = bindCounter($('editMemo'), $('editCnt'));
+function clip(s){ return [...String(s).trim()].slice(0,MEMO_MAX).join(''); }
+function openEdit(i){
+  editIdx=i; const r=recs[i];
+  $('editLabel').textContent = `特記事項の編集：番号 ${r.no}（${place(r)}）`;
+  $('editMemo').value = r.memo||''; updEditCnt();
+  $('edit').style.display='block';
+  $('edit').scrollIntoView({behavior:'smooth', block:'start'});
+  $('editMemo').focus();
+}
+function closeEdit(){ editIdx=null; $('edit').style.display='none'; }
+$('btnEditSave').addEventListener('click', ()=>{
+  if(editIdx===null) return;
+  recs[editIdx].memo = clip($('editMemo').value); save(); render();
+  setStatus(`番号 ${recs[editIdx].no} の特記事項を保存しました`,'ok'); closeEdit();
+});
+$('btnEditCancel').addEventListener('click', closeEdit);
+
+function incNo(s){
+  const m = String(s).match(/^(.*?)(\d+)(\D*)$/);
+  if(!m) return s;
+  const n = String(parseInt(m[2],10)+1).padStart(m[2].length,'0');
+  return m[1]+n+m[3];
+}
+
+// 最大15秒 watchPosition し、精度5m以下になった時点 or タイムアウトで最良値を採用
+function acquire(){
+  return new Promise((resolve,reject)=>{
+    if(!('geolocation' in navigator)) return reject(new Error('この端末/ブラウザは位置情報非対応'));
+    let best=null; const t0=Date.now();
+    const id = navigator.geolocation.watchPosition(p=>{
+      if(!best || p.coords.accuracy < best.coords.accuracy) best=p;
+      const sec=((Date.now()-t0)/1000).toFixed(0);
+      setStatus(`測位中… ${sec}秒 精度 ±${Math.round(best.coords.accuracy)} m`, 'warn');
+      if(best.coords.accuracy<=5){ finish(); }
+    }, err=>{
+      navigator.geolocation.clearWatch(id); clearTimeout(tm);
+      reject(new Error(({1:'位置情報が許可されていません（設定 > プライバシー > 位置情報サービス > Safari）',2:'位置を特定できません',3:'タイムアウト'})[err.code]||err.message));
+    }, {enableHighAccuracy:true, maximumAge:0, timeout:20000});
+    const tm = setTimeout(finish, 15000);
+    function finish(){
+      navigator.geolocation.clearWatch(id); clearTimeout(tm);
+      best ? resolve(best) : reject(new Error('測位できませんでした'));
+    }
+  });
+}
+
+function showLast(r){
+  const items = [['3次メッシュ', r.mesh], ['振興局', r.shinko||'—'], ['市町村', r.muni ?? '未判定'],
+                 ['旧市町村', r.kyu||'—'], ['集落名', r.rcom===undefined ? '未判定' : (r.rcom||'—')], ['緯度経度', `${r.lat.toFixed(6)}, ${r.lon.toFixed(6)}`]];
+  $('last').innerHTML = items.map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
+  $('last').style.display='grid';
+}
+
+$('btnGet').addEventListener('click', async ()=>{
+  const no = $('no').value.trim();
+  if(!no){ setStatus('番号を入力してください','bad'); return; }
+  if(recs.some(r=>r.no===no) && !confirmBox(`番号 ${no} は既にあります。追加しますか？`)) return;
+  $('btnGet').disabled = true;
+  try{
+    const p = await acquire();
+    const lat=p.coords.latitude, lon=p.coords.longitude;
+    const r = { no, lat, lon, acc:p.coords.accuracy,
+                time: new Date(p.timestamp).toLocaleString('sv-SE').replace('T',' '),
+                memo: clip($('memo').value), mesh: mesh3(lat, lon), ...lookupFields(lat, lon) };
+    recs.push(r); save(); render(); showLast(r);
+    setStatus(`記録：${no}　±${Math.round(r.acc)}m` + (r.rcom===undefined?'（集落は後で判定）':''), r.acc<=10?'ok':'warn');
+    $('no').value = incNo(no);
+    $('memo').value=''; updMemoCnt();
+    if(navigator.vibrate) navigator.vibrate(100);
+  }catch(e){ setStatus(e.message,'bad'); }
+  finally{ $('btnGet').disabled = false; }
+});
+
+function toCsv(){
+  const q = v => { v = String(v??''); return /[",\r\n]/.test(v) ? `"${v.replace(/"/g,'""')}"` : v; };
+  const head = ['番号','緯度','経度','精度m','3次メッシュ','振興局','郡','市町村','市町村コード','旧市町村','集落名','集落コード','取得日時','特記事項'];
+  const rows = recs.map(r=>[r.no, r.lat.toFixed(7), r.lon.toFixed(7), r.acc.toFixed(1), r.mesh||mesh3(r.lat,r.lon),
+                            r.shinko, r.gun, r.muni, r.jcode, r.kyu, r.rcom, r.rkey, r.time, r.memo].map(q).join(','));
+  return '﻿' + [head.join(','), ...rows].join('\r\n') + '\r\n';
+}
+
+$('btnCsv').addEventListener('click', async ()=>{
+  if(!recs.length){ setStatus('記録がありません','bad'); return; }
+  const d = new Date();
+  const name = `fieldfind_${d.toLocaleString('sv-SE').slice(0,16).replace(/[-: ]/g,'').replace(/(\d{8})/,'$1_')}.csv`;
+  const blob = new Blob([toCsv()], {type:'text/csv'});
+  const file = new File([blob], name, {type:'text/csv'});
+  try{
+    if(navigator.canShare && navigator.canShare({files:[file]})){
+      await navigator.share({files:[file], title:name});
+      setStatus('共有シートから「ファイルに保存」等を選択してください','ok'); return;
+    }
+  }catch(e){ if(e.name==='AbortError') return; }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 5000);
+  setStatus(`${name} を保存しました`,'ok');
+});
+
+$('btnClear').addEventListener('click', ()=>{
+  if(!recs.length) return;
+  if(confirmBox(`${recs.length}件をすべて削除します。CSV保存済みですか？`)){ recs=[]; save(); closeEdit(); render(); setStatus('全削除しました'); $('last').style.display='none'; }
+});
+
+if(location.protocol!=='https:' && location.hostname!=='localhost'){
+  setStatus('注意：HTTPSで開かないと位置情報は取得できません','bad');
+}
+if('serviceWorker' in navigator && location.protocol==='https:'){
+  navigator.serviceWorker.register('sw.js').catch(()=>{});
+}
+render();
+loadRcom();
+</script>
+</body>
+</html>
