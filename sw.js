@@ -1,6 +1,6 @@
 // FieldFind オフライン用キャッシュ。アプリ/データを更新したら VERSION を上げる
 // 同じ github.io ドメインの Soil_GPS のキャッシュを消さないよう、削除対象は fieldfind- で始まるものに限る
-const VERSION = 'fieldfind-v1';
+const VERSION = 'fieldfind-v2';
 const FILES = ['./', './index.html', './rcom_tokachi.json', './rcom_okhotsk.json', './icon-180.png'];
 
 self.addEventListener('install', e => {

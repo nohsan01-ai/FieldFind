@@ -47,6 +47,10 @@
   <label for="no">番号（取得後に末尾の数字を自動で+1）</label>
   <input type="text" id="no" value="1" inputmode="text" autocomplete="off">
   <div style="height:8px"></div>
+  <label for="crop">作物（候補から選ぶか自由に入力。記録後も残ります）</label>
+  <input type="text" id="crop" list="cropList" style="font-size:18px" autocomplete="off">
+  <datalist id="cropList"><option value="水稲"><option value="秋小麦"><option value="春小麦"><option value="なたね"><option value="大豆"><option value="小豆"><option value="菜豆"><option value="そば"><option value="ひまわり"><option value="てんさい"><option value="ばれいしょ"><option value="スイートコーン"><option value="デントコーン"><option value="牧草"><option value="たまねぎ"><option value="ながねぎ"><option value="にんじん"><option value="だいこん"><option value="ごぼう"><option value="ながいも"><option value="かぼちゃ"><option value="キャベツ"><option value="はくさい"><option value="ブロッコリー"><option value="レタス"><option value="アスパラガス"><option value="トマト"><option value="ミニトマト"><option value="きゅうり"><option value="いちご"><option value="すいか"><option value="メロン"><option value="休閑"></datalist>
+  <div style="height:8px"></div>
   <label for="memo">特記事項（200字まで・取得後に一覧から追記／修正できます）</label>
   <textarea id="memo" maxlength="200" placeholder="例：病害の発生状況、雑草の種類、湿害の範囲 など"></textarea>
   <div class="cnt" id="memoCnt">0 / 200</div>
@@ -57,7 +61,11 @@
 </div>
 
 <div class="card" id="edit">
-  <label id="editLabel">特記事項の編集</label>
+  <label id="editLabel">記録の編集</label>
+  <label for="editCrop">作物</label>
+  <input type="text" id="editCrop" list="cropList" style="font-size:18px" autocomplete="off">
+  <div style="height:8px"></div>
+  <label for="editMemo">特記事項</label>
   <textarea id="editMemo" maxlength="200"></textarea>
   <div class="cnt" id="editCnt">0 / 200</div>
   <div class="row" style="margin-top:8px">
@@ -71,23 +79,24 @@
     <button id="btnCsv">CSV保存</button>
     <button id="btnClear">全削除</button>
   </div>
-  <p class="small">記録は端末内に自動保存されます（ページを閉じても残ります）。CSV保存後に「全削除」してください。一覧の行をタップすると特記事項を編集できます。</p>
+  <p class="small">記録は端末内に自動保存されます（ページを閉じても残ります）。CSV保存後に「全削除」してください。一覧の行をタップすると作物・特記事項を編集できます。</p>
 </div>
 
 <div class="card">
   <div class="small" id="count">0件</div>
   <table>
-    <thead><tr><th>番号</th><th>市町村・集落</th><th>精度m</th><th></th></tr></thead>
+    <thead><tr><th>番号</th><th>作物・市町村・集落</th><th>精度m</th><th></th></tr></thead>
     <tbody id="list"></tbody>
   </table>
 </div>
 
 <p class="small" id="dataInfo">集落データ：読込中…</p>
-<p class="sub">集落境界：農林水産省 農業集落境界データ（十勝・オホーツク管内、境界を共有したまま5mで簡略化）。境界から数m以内は判定が前後する場合があります。3次メッシュ：JIS X 0410。FieldFind v1</p>
+<p class="sub">集落境界：農林水産省 農業集落境界データ（十勝・オホーツク管内、境界を共有したまま5mで簡略化）。境界から数m以内は判定が前後する場合があります。3次メッシュ：JIS X 0410。FieldFind v2</p>
 
 <script>
 const KEY = 'fieldFindRecords_v1';           // Soil_GPS（soilGpsRecords_v1）とは別に保存
 const MEMO_MAX = 200;
+const CROP_KEY = 'fieldFindCrop_v1';   // 最後に入力した作物（次回起動時に復元）
 const REGIONS = [{file:'rcom_tokachi.json', name:'十勝'}, {file:'rcom_okhotsk.json', name:'オホーツク'}];
 const $ = id => document.getElementById(id);
 let recs = load();
@@ -168,7 +177,7 @@ function render(){
   $('count').textContent = recs.length + '件';
   $('list').innerHTML = recs.map((r,idx)=>({r,idx})).reverse().map(({r,idx})=>
     `<tr class="rec"><td>${esc(r.no)}</td>`+
-    `<td class="main" data-e="${idx}">${esc(place(r))}`+
+    `<td class="main" data-e="${idx}">${r.crop?'<b>'+esc(r.crop)+'</b>　':''}${esc(place(r))}`+
     `<div class="sub">${esc(r.shinko||'')}${r.kyu&&r.kyu!==r.muni?'　旧'+esc(r.kyu):''}　M${r.mesh||mesh3(r.lat,r.lon)}<br>`+
     `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}　${esc(r.time)}　<a href="https://maps.apple.com/?ll=${r.lat},${r.lon}&q=${encodeURIComponent(r.no)}" target="_blank">地図</a></div>`+
     (r.memo? `<div class="memo">${esc(r.memo)}</div>`:'<div class="sub">（特記事項なし：タップで追記）</div>')+
@@ -199,7 +208,8 @@ const updEditCnt = bindCounter($('editMemo'), $('editCnt'));
 function clip(s){ return [...String(s).trim()].slice(0,MEMO_MAX).join(''); }
 function openEdit(i){
   editIdx=i; const r=recs[i];
-  $('editLabel').textContent = `特記事項の編集：番号 ${r.no}（${place(r)}）`;
+  $('editLabel').textContent = `記録の編集：番号 ${r.no}（${place(r)}）`;
+  $('editCrop').value = r.crop||'';
   $('editMemo').value = r.memo||''; updEditCnt();
   $('edit').style.display='block';
   $('edit').scrollIntoView({behavior:'smooth', block:'start'});
@@ -208,8 +218,9 @@ function openEdit(i){
 function closeEdit(){ editIdx=null; $('edit').style.display='none'; }
 $('btnEditSave').addEventListener('click', ()=>{
   if(editIdx===null) return;
+  recs[editIdx].crop = $('editCrop').value.trim();
   recs[editIdx].memo = clip($('editMemo').value); save(); render();
-  setStatus(`番号 ${recs[editIdx].no} の特記事項を保存しました`,'ok'); closeEdit();
+  setStatus(`番号 ${recs[editIdx].no} の編集内容を保存しました`,'ok'); closeEdit();
 });
 $('btnEditCancel').addEventListener('click', closeEdit);
 
@@ -243,7 +254,7 @@ function acquire(){
 }
 
 function showLast(r){
-  const items = [['3次メッシュ', r.mesh], ['振興局', r.shinko||'—'], ['市町村', r.muni ?? '未判定'],
+  const items = [['作物', r.crop||'—'], ['3次メッシュ', r.mesh], ['振興局', r.shinko||'—'], ['市町村', r.muni ?? '未判定'],
                  ['旧市町村', r.kyu||'—'], ['集落名', r.rcom===undefined ? '未判定' : (r.rcom||'—')], ['緯度経度', `${r.lat.toFixed(6)}, ${r.lon.toFixed(6)}`]];
   $('last').innerHTML = items.map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
   $('last').style.display='grid';
@@ -259,8 +270,9 @@ $('btnGet').addEventListener('click', async ()=>{
     const lat=p.coords.latitude, lon=p.coords.longitude;
     const r = { no, lat, lon, acc:p.coords.accuracy,
                 time: new Date(p.timestamp).toLocaleString('sv-SE').replace('T',' '),
-                memo: clip($('memo').value), mesh: mesh3(lat, lon), ...lookupFields(lat, lon) };
+                crop: $('crop').value.trim(), memo: clip($('memo').value), mesh: mesh3(lat, lon), ...lookupFields(lat, lon) };
     recs.push(r); save(); render(); showLast(r);
+    try{ localStorage.setItem(CROP_KEY, r.crop); }catch(e){}
     setStatus(`記録：${no}　±${Math.round(r.acc)}m` + (r.rcom===undefined?'（集落は後で判定）':''), r.acc<=10?'ok':'warn');
     $('no').value = incNo(no);
     $('memo').value=''; updMemoCnt();
@@ -271,8 +283,8 @@ $('btnGet').addEventListener('click', async ()=>{
 
 function toCsv(){
   const q = v => { v = String(v??''); return /[",\r\n]/.test(v) ? `"${v.replace(/"/g,'""')}"` : v; };
-  const head = ['番号','緯度','経度','精度m','3次メッシュ','振興局','郡','市町村','市町村コード','旧市町村','集落名','集落コード','取得日時','特記事項'];
-  const rows = recs.map(r=>[r.no, r.lat.toFixed(7), r.lon.toFixed(7), r.acc.toFixed(1), r.mesh||mesh3(r.lat,r.lon),
+  const head = ['番号','作物','緯度','経度','精度m','3次メッシュ','振興局','郡','市町村','市町村コード','旧市町村','集落名','集落コード','取得日時','特記事項'];
+  const rows = recs.map(r=>[r.no, r.crop, r.lat.toFixed(7), r.lon.toFixed(7), r.acc.toFixed(1), r.mesh||mesh3(r.lat,r.lon),
                             r.shinko, r.gun, r.muni, r.jcode, r.kyu, r.rcom, r.rkey, r.time, r.memo].map(q).join(','));
   return '﻿' + [head.join(','), ...rows].join('\r\n') + '\r\n';
 }
@@ -307,6 +319,8 @@ if(location.protocol!=='https:' && location.hostname!=='localhost'){
 if('serviceWorker' in navigator && location.protocol==='https:'){
   navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
+try{ $('crop').value = localStorage.getItem(CROP_KEY)||''; }catch(e){}
+$('crop').addEventListener('change', ()=>{ try{ localStorage.setItem(CROP_KEY, $('crop').value.trim()); }catch(e){} });
 render();
 loadRcom();
 </script>
